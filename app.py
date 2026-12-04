@@ -342,4 +342,71 @@ elif st.session_state.perfil == "admin":
                 st.success(f"Nenhuma entrega pendente há {limite_horas} horas ou mais.")
             else:
                 demoradas_exib = demoradas.copy()
-                demor
+                demoradas_exib["Tempo_Aguardando"] = demoradas_exib["horas_aguardando"].apply(
+                    lambda h: f"{h:.1f} h" if h < 48 else f"{h / 24:.1f} dias ({h:.0f} h)"
+                )
+                st.dataframe(
+                    demoradas_exib[
+                        [
+                            "ID_Entrega",
+                            "Data_Recebimento",
+                            "Bloco",
+                            "Apartamento",
+                            "Tipo_Volume",
+                            "Porteiro_Recebeu",
+                            "Tempo_Aguardando",
+                        ]
+                    ],
+                    use_container_width=True,
+                    hide_index=True,
+                )
+
+    # --- CADASTRO DE MORADORES ---
+    with tab_moradores:
+        st.subheader("Cadastrar Novo Morador")
+        with st.form("form_morador", clear_on_submit=True):
+            c1, c2 = st.columns(2)
+            with c1:
+                novo_bloco = st.text_input("Bloco / Torre", placeholder="Ex.: Torre A")
+                novo_apto = st.text_input("Apartamento", placeholder="Ex.: 101")
+            with c2:
+                novo_nome = st.text_input("Nome do Morador", placeholder="Ex.: Maria Oliveira")
+                novo_whats = st.text_input(
+                    "WhatsApp (com DDI + DDD)", placeholder="Ex.: 5511999999999"
+                )
+
+            enviado = st.form_submit_button("💾 Cadastrar Morador", type="primary")
+            if enviado:
+                if not novo_bloco.strip() or not novo_apto.strip() or not novo_nome.strip():
+                    st.warning("Preencha Bloco, Apartamento e Nome do Morador.")
+                else:
+                    whats_limpo = "".join(filter(str.isdigit, novo_whats))
+                    ws_mor_write, _ = obter_abas()
+                    ws_mor_write.append_row(
+                        [
+                            novo_bloco.strip(),
+                            novo_apto.strip(),
+                            novo_nome.strip(),
+                            whats_limpo,
+                            "",
+                        ]
+                    )
+                    st.success(
+                        f"Morador **{novo_nome.strip()}** cadastrado para **{novo_bloco.strip()} - Apto {novo_apto.strip()}**!"
+                    )
+                    st.rerun()
+
+        st.divider()
+        st.subheader("Moradores Cadastrados")
+        if not df_moradores.empty:
+            st.dataframe(df_moradores, use_container_width=True, hide_index=True)
+        else:
+            st.info("Nenhum morador cadastrado ainda.")
+
+    # --- HISTÓRICO COMPLETO ---
+    with tab_historico:
+        st.subheader("Histórico Completo de Entregas e Retiradas")
+        if not df_entregas.empty:
+            st.dataframe(df_entregas, use_container_width=True, hide_index=True)
+        else:
+            st.info("Nenhum registro na folha Entregas.")
