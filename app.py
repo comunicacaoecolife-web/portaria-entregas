@@ -53,6 +53,18 @@ except Exception as e:
     st.error(f"Erro ao conectar com a planilha: {e}")
     st.stop()
 
+# Normaliza coluna Status dos moradores (linhas antigas vazias são consideradas Ativo)
+if not df_moradores.empty:
+    if "Status" not in df_moradores.columns:
+        df_moradores["Status"] = "Ativo"
+    else:
+        df_moradores["Status"] = (
+            df_moradores["Status"]
+            .astype(str)
+            .str.strip()
+            .replace({"": "Ativo", "None": "Ativo", "nan": "Ativo"})
+        )
+
 # --- CONTROLE DE SESSÃO E PERFIL ---
 if "perfil" not in st.session_state:
     st.session_state.perfil = None
@@ -98,6 +110,13 @@ with topo_dir:
         st.session_state.perfil = None
         st.rerun()
 
+# Filtra apenas moradores ativos para uso na portaria
+df_moradores_ativos = (
+    df_moradores[df_moradores["Status"].str.lower() == "ativo"].copy()
+    if not df_moradores.empty
+    else pd.DataFrame()
+)
+
 # ==============================================================================
 # PERFIL 1: PORTARIA (APENAS ENTRADA, CONSULTA POR APTO E RETIRADA)
 # ==============================================================================
@@ -110,37 +129,38 @@ if st.session_state.perfil == "portaria":
         col1, col2 = st.columns(2)
 
         with col1:
-            blocos = (
-                df_moradores["Bloco"].astype(str).unique().tolist()
-                if not df_moradores.empty and "Bloco" in df_moradores.columns
-                else ["Único"]
-            )
-            bloco_sel = st.selectbox("Bloco / Torre", blocos)
+            bloco_sel = st.selectbox("Bloco", ["A", "B"])
 
             aptos_filtrados = (
-                df_moradores[df_moradores["Bloco"].astype(str) == str(bloco_sel)]["Apartamento"]
-                .astype(str)
-                .unique()
-                .tolist()
-                if not df_moradores.empty and "Apartamento" in df_moradores.columns
+                sorted(
+                    df_moradores_ativos[
+                        df_moradores_ativos["Bloco"].astype(str).str.strip().str.upper() == bloco_sel
+                    ]["Apartamento"]
+                    .astype(str)
+                    .str.strip()
+                    .unique()
+                    .tolist(),
+                    key=lambda x: int(x) if x.isdigit() else 999999,
+                )
+                if not df_moradores_ativos.empty and "Apartamento" in df_moradores_ativos.columns
                 else []
             )
             apto_sel = st.selectbox("Apartamento", aptos_filtrados)
 
             moradores_unidade = (
-                df_moradores[
-                    (df_moradores["Bloco"].astype(str) == str(bloco_sel))
-                    & (df_moradores["Apartamento"].astype(str) == str(apto_sel))
+                df_moradores_ativos[
+                    (df_moradores_ativos["Bloco"].astype(str).str.strip().str.upper() == bloco_sel)
+                    & (df_moradores_ativos["Apartamento"].astype(str).str.strip() == str(apto_sel))
                 ]
-                if not df_moradores.empty
+                if not df_moradores_ativos.empty and apto_sel
                 else pd.DataFrame()
             )
 
             if not moradores_unidade.empty and "Nome_Morador" in moradores_unidade.columns:
                 nomes_exibicao = ", ".join(moradores_unidade["Nome_Morador"].astype(str).tolist())
-                st.info(f"👤 **Morador(es):** {nomes_exibicao}")
+                st.info(f"👤 **Morador(es) Ativo(s):** {nomes_exibicao}")
             else:
-                st.warning("Unidade sem morador cadastrado.")
+                st.warning("Unidade sem morador ativo cadastrado.")
 
         with col2:
             tipo_pacote = st.selectbox(
@@ -153,7 +173,7 @@ if st.session_state.perfil == "portaria":
             if not porteiro.strip():
                 st.warning("Informe o nome do porteiro responsável.")
             elif not apto_sel:
-                st.warning("Selecione um apartamento.")
+                st.warning("Selecione um apartamento válido com morador cadastrado.")
             else:
                 novo_id = f"ENT-{len(df_entregas) + 1:04d}"
                 data_agora = datetime.now().strftime("%d/%m/%Y %H:%M")
@@ -171,13 +191,13 @@ if st.session_state.perfil == "portaria":
                 ]
                 _, ws_ent_write = obter_abas()
                 ws_ent_write.append_row(nova_linha)
-                st.success(f"Encomenda **{novo_id}** registrada para **{bloco_sel} - Apto {apto_sel}**!")
+                st.success(f"Encomenda **{novo_id}** registrada para **Bloco {bloco_sel} - Apto {apto_sel}**!")
 
                 if not moradores_unidade.empty and "WhatsApp" in moradores_unidade.columns:
                     telefones = moradores_unidade["WhatsApp"].astype(str).tolist()
                     mensagem = (
                         f"Olá! 📦 Chegou uma encomenda na portaria:\n"
-                        f"• *Unidade:* {bloco_sel} - Apto {apto_sel}\n"
+                        f"• *Unidade:* Bloco {bloco_sel} - Apto {apto_sel}\n"
                         f"• *Volume:* {tipo_pacote}\n"
                         f"• *Recebido em:* {data_agora}"
                     )
@@ -198,19 +218,19 @@ if st.session_state.perfil == "portaria":
         else:
             pendentes = df_entregas[df_entregas["Status"] == "Pendente"].copy()
 
-            busca_apto = st.text_input(
-                "🔎 Digite o número do Apartamento para consultar:", placeholder="Ex.: 101"
-            )
-            opcoes_bloco = ["Todos"] + (
-                df_moradores["Bloco"].astype(str).unique().tolist()
-                if not df_moradores.empty and "Bloco" in df_moradores.columns
-                else []
-            )
-            filtro_bloco = st.selectbox("Filtrar por Bloco (opcional)", opcoes_bloco)
+            c_filt1, c_filt2 = st.columns([2, 1])
+            with c_filt1:
+                busca_apto = st.text_input(
+                    "🔎 Digite o número do Apartamento para consultar:", placeholder="Ex.: 101"
+                )
+            with c_filt2:
+                filtro_bloco = st.selectbox("Filtrar por Bloco", ["Todos", "A", "B"])
 
             filtradas = pendentes.copy()
             if filtro_bloco != "Todos":
-                filtradas = filtradas[filtradas["Bloco"].astype(str) == filtro_bloco]
+                filtradas = filtradas[
+                    filtradas["Bloco"].astype(str).str.strip().str.upper() == filtro_bloco
+                ]
             if busca_apto.strip():
                 filtradas = filtradas[
                     filtradas["Apartamento"]
@@ -361,14 +381,16 @@ elif st.session_state.perfil == "admin":
                     hide_index=True,
                 )
 
-    # --- CADASTRO DE MORADORES ---
+    # --- CADASTRO, BUSCA E INATIVAÇÃO DE MORADORES ---
     with tab_moradores:
         st.subheader("Cadastrar Novo Morador")
         with st.form("form_morador", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
-                novo_bloco = st.text_input("Bloco / Torre", placeholder="Ex.: Torre A")
-                novo_apto = st.text_input("Apartamento", placeholder="Ex.: 101")
+                novo_bloco = st.selectbox("Bloco", ["A", "B"])
+                novo_apto = st.number_input(
+                    "Apartamento (apenas números)", min_value=1, max_value=99999, step=1, format="%d"
+                )
             with c2:
                 novo_nome = st.text_input("Nome do Morador", placeholder="Ex.: Maria Oliveira")
                 novo_whats = st.text_input(
@@ -377,31 +399,93 @@ elif st.session_state.perfil == "admin":
 
             enviado = st.form_submit_button("💾 Cadastrar Morador", type="primary")
             if enviado:
-                if not novo_bloco.strip() or not novo_apto.strip() or not novo_nome.strip():
-                    st.warning("Preencha Bloco, Apartamento e Nome do Morador.")
+                if not novo_nome.strip():
+                    st.warning("Informe o Nome do Morador.")
                 else:
                     whats_limpo = "".join(filter(str.isdigit, novo_whats))
                     ws_mor_write, _ = obter_abas()
                     ws_mor_write.append_row(
                         [
-                            novo_bloco.strip(),
-                            novo_apto.strip(),
+                            str(novo_bloco),
+                            str(int(novo_apto)),
                             novo_nome.strip(),
                             whats_limpo,
-                            "",
+                            "Ativo",
                         ]
                     )
                     st.success(
-                        f"Morador **{novo_nome.strip()}** cadastrado para **{novo_bloco.strip()} - Apto {novo_apto.strip()}**!"
+                        f"Morador **{novo_nome.strip()}** cadastrado para **Bloco {novo_bloco} - Apto {int(novo_apto)}**!"
                     )
                     st.rerun()
 
         st.divider()
-        st.subheader("Moradores Cadastrados")
-        if not df_moradores.empty:
-            st.dataframe(df_moradores, use_container_width=True, hide_index=True)
-        else:
+        st.subheader("Buscar e Gerenciar Moradores Cadastrados")
+
+        if df_moradores.empty:
             st.info("Nenhum morador cadastrado ainda.")
+        else:
+            b1, b2, b3 = st.columns([2, 1, 1])
+            with b1:
+                termo_busca = st.text_input(
+                    "🔎 Buscar por Nome ou Apartamento:", placeholder="Ex.: Maria ou 101"
+                )
+            with b2:
+                filtro_bloco_m = st.selectbox("Bloco", ["Todos", "A", "B"], key="filtro_bloco_mor")
+            with b3:
+                filtro_status_m = st.selectbox(
+                    "Status", ["Todos", "Ativo", "Inativo"], key="filtro_status_mor"
+                )
+
+            df_m_filtrado = df_moradores.copy()
+            if filtro_bloco_m != "Todos":
+                df_m_filtrado = df_m_filtrado[
+                    df_m_filtrado["Bloco"].astype(str).str.strip().str.upper() == filtro_bloco_m
+                ]
+            if filtro_status_m != "Todos":
+                df_m_filtrado = df_m_filtrado[
+                    df_m_filtrado["Status"].astype(str).str.strip().str.lower()
+                    == filtro_status_m.lower()
+                ]
+            if termo_busca.strip():
+                t = termo_busca.strip().lower()
+                df_m_filtrado = df_m_filtrado[
+                    df_m_filtrado["Nome_Morador"].astype(str).str.lower().str.contains(t, na=False)
+                    | df_m_filtrado["Apartamento"].astype(str).str.lower().str.contains(t, na=False)
+                ]
+
+            st.dataframe(df_m_filtrado, use_container_width=True, hide_index=True)
+
+            st.markdown("#### Alterar Status do Cadastro (Inativar / Reativar)")
+            opcoes_moradores = {}
+            for idx, row in df_moradores.iterrows():
+                linha_planilha = idx + 2  # Linha 1 é cabeçalho
+                label = (
+                    f"Bloco {row.get('Bloco', '')} - Apto {row.get('Apartamento', '')} | "
+                    f"{row.get('Nome_Morador', '')} ({row.get('Status', 'Ativo')})"
+                )
+                opcoes_moradores[label] = (linha_planilha, str(row.get("Status", "Ativo")))
+
+            col_s1, col_s2 = st.columns([3, 1])
+            with col_s1:
+                morador_escolhido = st.selectbox(
+                    "Selecione o morador:", list(opcoes_moradores.keys())
+                )
+            with col_s2:
+                novo_status = st.selectbox("Novo Status:", ["Inativo", "Ativo"])
+
+            if st.button("🔄 Atualizar Status do Morador"):
+                linha_alvo, _ = opcoes_moradores[morador_escolhido]
+                ws_mor_write, _ = obter_abas()
+                cabecalhos = ws_mor_write.row_values(1)
+                if "Status" in cabecalhos:
+                    col_status = cabecalhos.index("Status") + 1
+                else:
+                    col_status = 5
+                    ws_mor_write.update_cell(1, col_status, "Status")
+
+                ws_mor_write.update_cell(linha_alvo, col_status, novo_status)
+                st.success(f"Cadastro atualizado para **{novo_status}**!")
+                st.rerun()
 
     # --- HISTÓRICO COMPLETO ---
     with tab_historico:
